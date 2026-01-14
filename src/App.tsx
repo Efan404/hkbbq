@@ -22,7 +22,7 @@ import {
  * - This stays "pure frontend": WebSocket connects to a local service (RawBT Server).
  */
 
-type PrintStatus = "idle" | "printing" | "success" | "error";
+type PrintStatus = "idle" | "confirming" | "success" | "error";
 
 type Meat = {
   id: string;
@@ -161,27 +161,18 @@ export default function App() {
     alert("數據已重置");
   };
 
-  // v1.6 WebSocket print protocol (payload + responseType)
+  // WebSocket 印單：採用 v1.5 的確認模式（指令發出後，讓使用者確認是否成功出票）
   const handlePrintRequest = () => {
     if (selectedMeats.length === 0) return;
 
-    setPrintStatus("printing");
+    // 先進入 confirming（v1.5 UX：指令已發送 -> 讓使用者確認）
+    setPrintStatus("confirming");
     setStatusMessage("");
-
-    const requestId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    console.log("[RawBT WS] start", {
-      requestId,
-      url: WS_URL,
-      orderId,
-      selectedCount: selectedMeats.length,
-      isStudent,
-    });
 
     // Android 平板需在 Server for RawBT 中開啟服務監聽
     const ws = new WebSocket(WS_URL);
 
     ws.onopen = () => {
-      console.log("[RawBT WS] open", { requestId });
       const printCommands: Array<
         | {
             command: "print";
@@ -221,7 +212,7 @@ export default function App() {
       };
 
       // 1) 巨大單號（置中 + 大字）
-      addText(`#${String(orderId).padStart(3, "0")}`, 60, ALIGN_CENTER, true);
+      addText(`#${String(orderId).padStart(3, "0")}`, 62, ALIGN_CENTER, true);
 
       // 2) 時間
       const timeStr = new Date().toLocaleString("zh-HK", { hour12: false });
@@ -254,107 +245,18 @@ export default function App() {
         commands: printCommands,
       };
 
-      const payloadStr = JSON.stringify(payload);
-      console.log("[RawBT WS] send", {
-        requestId,
-        bytes: payloadStr.length,
-        commands: printCommands.length,
-        payloadPreview: payloadStr.slice(0, 300),
-      });
+      ws.send(JSON.stringify(payload));
 
-      ws.send(payloadStr);
-    };
-
-    ws.onmessage = (event) => {
-      console.log("[RawBT WS] message raw", { requestId, data: event.data });
-
+      // v1.5 模式：不等待回包（server 可能不回任何 message/close）
+      // 這裡主動關閉，避免連線長駐（不影響已發出的指令）
       try {
-        const parsed = JSON.parse(String(event.data)) as any;
-        console.log("[RawBT WS] message json", { requestId, parsed });
-
-        // Root Cause A compatibility: success fields may differ by server versions
-        const normalizedType =
-          typeof parsed?.responseType === "string"
-            ? String(parsed.responseType).toLowerCase()
-            : undefined;
-
-        const isSuccess =
-          normalizedType === "success" ||
-          parsed?.ok === true ||
-          parsed?.success === true ||
-          String(parsed?.status ?? "").toLowerCase() === "success" ||
-          String(parsed?.type ?? "").toLowerCase() === "success" ||
-          String(parsed?.result ?? "").toLowerCase() === "success";
-
-        const isError =
-          normalizedType === "error" ||
-          parsed?.ok === false ||
-          parsed?.success === false ||
-          String(parsed?.status ?? "").toLowerCase() === "error" ||
-          String(parsed?.type ?? "").toLowerCase() === "error";
-
-        if (isSuccess) {
-          console.log("[RawBT WS] success resolved", { requestId });
-
-          // success flow aligned to v1.6: only success counts to daily total
-          setPrintStatus("success");
-          setDailyTotal((prev) => prev + totalPrice);
-
-          window.setTimeout(() => {
-            setOrderId((prev) => prev + 1);
-            setSelectedMeats([]);
-            setPrintStatus("idle");
-          }, 1500);
-
-          ws.close();
-          return;
-        }
-
-        if (isError) {
-          const msg =
-            parsed?.errorMessage ||
-            parsed?.message ||
-            parsed?.error ||
-            "打印機返回錯誤";
-
-          console.log("[RawBT WS] error resolved", { requestId, msg });
-
-          setPrintStatus("error");
-          setStatusMessage(String(msg));
-          ws.close();
-          return;
-        }
-
-        console.log("[RawBT WS] message ignored (unknown shape)", {
-          requestId,
-          keys: parsed ? Object.keys(parsed) : null,
-        });
-      } catch (e) {
-        console.log("[RawBT WS] message parse error", { requestId, error: e });
-
-        // If the service sends non-JSON, treat as error for visibility
-        setPrintStatus("error");
-        setStatusMessage("回包解析失敗，請檢查打印服務");
-        try {
-          ws.close();
-        } catch {
-          // ignore
-        }
+        ws.close();
+      } catch {
+        // ignore
       }
     };
 
-    ws.onclose = (ev) => {
-      console.log("[RawBT WS] close", {
-        requestId,
-        code: ev.code,
-        reason: ev.reason,
-        wasClean: ev.wasClean,
-      });
-    };
-
-    ws.onerror = (err) => {
-      console.log("[RawBT WS] error event", { requestId, err });
-
+    ws.onerror = () => {
       setPrintStatus("error");
       setStatusMessage("無法連接打印服務 (ws://127.0.0.1:40213/)");
       try {
@@ -363,6 +265,23 @@ export default function App() {
         // ignore
       }
     };
+  };
+
+  const handlePrintSuccess = () => {
+    setPrintStatus("success");
+    // 只有成功出票才計入營收
+    setDailyTotal((prev) => prev + totalPrice);
+
+    window.setTimeout(() => {
+      setOrderId((prev) => prev + 1);
+      setSelectedMeats([]);
+      setPrintStatus("idle");
+    }, 1500);
+  };
+
+  const handlePrintFailure = () => {
+    setPrintStatus("error");
+    setStatusMessage("請檢查打印機連接");
   };
 
   const closeError = () => {
@@ -550,12 +469,12 @@ export default function App() {
                 <button
                   onClick={handlePrintRequest}
                   disabled={
-                    selectedMeats.length === 0 || printStatus === "printing"
+                    selectedMeats.length === 0 || printStatus === "confirming"
                   }
                   className={`
                     w-full py-5 rounded-xl font-bold text-xl flex items-center justify-center gap-3 shadow-lg transition-all
                     ${
-                      selectedMeats.length === 0 || printStatus === "printing"
+                      selectedMeats.length === 0 || printStatus === "confirming"
                         ? "bg-gray-200 text-gray-400 cursor-not-allowed"
                         : "bg-orange-600 text-white hover:bg-orange-700 hover:shadow-orange-200 hover:-translate-y-0.5 active:translate-y-0"
                     }
@@ -579,17 +498,34 @@ export default function App() {
       {printStatus !== "idle" && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 animate-in fade-in zoom-in duration-200">
-            {printStatus === "printing" && (
-              <div className="text-center space-y-4 py-4">
+            {printStatus === "confirming" && (
+              <div className="text-center space-y-4">
                 <div className="w-16 h-16 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mx-auto">
                   <Printer size={32} className="animate-pulse" />
                 </div>
                 <div>
-                  <h3 className="text-xl font-bold text-gray-900">正在打印</h3>
-                  <p className="text-gray-500 mt-1">已發送指令，請稍候…</p>
+                  <h3 className="text-xl font-bold text-gray-900">
+                    指令已發送
+                  </h3>
+                  <p className="text-gray-500 mt-1">
+                    請查看打印機是否成功出票？
+                  </p>
                 </div>
-                <div className="text-xs text-gray-400">
-                  如長時間無反應，請檢查 RawBT Server 是否已啟動。
+                <div className="grid grid-cols-2 gap-3 mt-6">
+                  <button
+                    onClick={handlePrintFailure}
+                    className="py-3 px-4 rounded-xl border border-gray-200 text-gray-700 font-medium hover:bg-gray-50"
+                    type="button"
+                  >
+                    失敗
+                  </button>
+                  <button
+                    onClick={handlePrintSuccess}
+                    className="py-3 px-4 rounded-xl bg-green-600 text-white font-bold hover:bg-green-700 shadow-md shadow-green-200"
+                    type="button"
+                  >
+                    成功出票
+                  </button>
                 </div>
               </div>
             )}
