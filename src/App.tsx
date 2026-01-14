@@ -210,37 +210,36 @@ export default function App() {
         });
       };
 
-      // 1) 店舖名稱
-      addText("燒味家族", 30, ALIGN_CENTER, true);
-      addText("--------------------------------", 20, ALIGN_CENTER);
-
-      // 2) 巨大單號（置中 + 大字）
+      // 1) 巨大單號（置中 + 大字）
       addText(`#${String(orderId).padStart(3, "0")}`, 60, ALIGN_CENTER, true);
 
-      // 3) 時間
+      // 2) 時間
       const timeStr = new Date().toLocaleString("zh-HK", { hour12: false });
       addText(`時間: ${timeStr}`, 20, ALIGN_LEFT);
       addText("--------------------------------", 20, ALIGN_CENTER);
 
-      // 4) 菜品詳情（包含具體菜品）
-      addText(`${comboName}`, 32, ALIGN_LEFT, true);
+      // 3) 菜品詳情（包含具體菜品）
+      //
+      // 需求：
+      // - 移除最頂端 title「燒味家族」
+      // - 移除最底部致謝
+      // - 確保「套餐名」與「序號/菜品行」字號接近一致
+      //
+      // 做法：套餐名與菜品行使用相同字號，並避免過度加粗造成視覺落差
+      const ITEM_FONT_SIZE = 56;
+      addText(`${comboName}`, ITEM_FONT_SIZE, ALIGN_LEFT, true);
       selectedMeats.forEach((meat, idx) => {
-        addText(`  ${idx + 1}. ${meat.name}`, 28, ALIGN_LEFT);
+        addText(
+          `  ${idx + 1}. ${meat.name}`,
+          ITEM_FONT_SIZE,
+          ALIGN_LEFT,
+          false,
+        );
       });
-
-      // 5) 金額部分
-      addText("--------------------------------", 20, ALIGN_CENTER);
-      if (isStudent) {
-        addText(`原價: HK$${basePrice}`, 22, ALIGN_RIGHT);
-        addText(`學生優惠: -HK$${discountAmount}`, 22, ALIGN_RIGHT);
-      }
-      addText(`總計: HK$${totalPrice}`, 40, ALIGN_RIGHT, true);
-
-      // 6) 底部
-      addText("\n多謝惠顧，歡迎再次光臨", 22, ALIGN_CENTER);
+      // 5) 走紙（不需要底部致謝）
       addText("\n\n", 20, ALIGN_LEFT);
 
-      // 7) 切刀
+      // 6) 切刀
       printCommands.push({ command: "cut" });
 
       const payload = {
