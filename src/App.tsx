@@ -168,10 +168,20 @@ export default function App() {
     setPrintStatus("printing");
     setStatusMessage("");
 
+    const requestId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    console.log("[RawBT WS] start", {
+      requestId,
+      url: WS_URL,
+      orderId,
+      selectedCount: selectedMeats.length,
+      isStudent,
+    });
+
     // Android 平板需在 Server for RawBT 中開啟服務監聽
     const ws = new WebSocket(WS_URL);
 
     ws.onopen = () => {
+      console.log("[RawBT WS] open", { requestId });
       const printCommands: Array<
         | {
             command: "print";
@@ -244,17 +254,48 @@ export default function App() {
         commands: printCommands,
       };
 
-      ws.send(JSON.stringify(payload));
+      const payloadStr = JSON.stringify(payload);
+      console.log("[RawBT WS] send", {
+        requestId,
+        bytes: payloadStr.length,
+        commands: printCommands.length,
+        payloadPreview: payloadStr.slice(0, 300),
+      });
+
+      ws.send(payloadStr);
     };
 
     ws.onmessage = (event) => {
-      try {
-        const response = JSON.parse(String(event.data)) as {
-          responseType?: "success" | "error";
-          errorMessage?: string;
-        };
+      console.log("[RawBT WS] message raw", { requestId, data: event.data });
 
-        if (response.responseType === "success") {
+      try {
+        const parsed = JSON.parse(String(event.data)) as any;
+        console.log("[RawBT WS] message json", { requestId, parsed });
+
+        // Root Cause A compatibility: success fields may differ by server versions
+        const normalizedType =
+          typeof parsed?.responseType === "string"
+            ? String(parsed.responseType).toLowerCase()
+            : undefined;
+
+        const isSuccess =
+          normalizedType === "success" ||
+          parsed?.ok === true ||
+          parsed?.success === true ||
+          String(parsed?.status ?? "").toLowerCase() === "success" ||
+          String(parsed?.type ?? "").toLowerCase() === "success" ||
+          String(parsed?.result ?? "").toLowerCase() === "success";
+
+        const isError =
+          normalizedType === "error" ||
+          parsed?.ok === false ||
+          parsed?.success === false ||
+          String(parsed?.status ?? "").toLowerCase() === "error" ||
+          String(parsed?.type ?? "").toLowerCase() === "error";
+
+        if (isSuccess) {
+          console.log("[RawBT WS] success resolved", { requestId });
+
           // success flow aligned to v1.6: only success counts to daily total
           setPrintStatus("success");
           setDailyTotal((prev) => prev + totalPrice);
@@ -266,14 +307,31 @@ export default function App() {
           }, 1500);
 
           ws.close();
-        } else if (response.responseType === "error") {
-          setPrintStatus("error");
-          setStatusMessage(response.errorMessage || "打印機返回錯誤");
-          ws.close();
-        } else {
-          // Unknown message; keep waiting, but you can surface it for debugging if needed
+          return;
         }
+
+        if (isError) {
+          const msg =
+            parsed?.errorMessage ||
+            parsed?.message ||
+            parsed?.error ||
+            "打印機返回錯誤";
+
+          console.log("[RawBT WS] error resolved", { requestId, msg });
+
+          setPrintStatus("error");
+          setStatusMessage(String(msg));
+          ws.close();
+          return;
+        }
+
+        console.log("[RawBT WS] message ignored (unknown shape)", {
+          requestId,
+          keys: parsed ? Object.keys(parsed) : null,
+        });
       } catch (e) {
+        console.log("[RawBT WS] message parse error", { requestId, error: e });
+
         // If the service sends non-JSON, treat as error for visibility
         setPrintStatus("error");
         setStatusMessage("回包解析失敗，請檢查打印服務");
@@ -285,7 +343,18 @@ export default function App() {
       }
     };
 
-    ws.onerror = () => {
+    ws.onclose = (ev) => {
+      console.log("[RawBT WS] close", {
+        requestId,
+        code: ev.code,
+        reason: ev.reason,
+        wasClean: ev.wasClean,
+      });
+    };
+
+    ws.onerror = (err) => {
+      console.log("[RawBT WS] error event", { requestId, err });
+
       setPrintStatus("error");
       setStatusMessage("無法連接打印服務 (ws://127.0.0.1:40213/)");
       try {
