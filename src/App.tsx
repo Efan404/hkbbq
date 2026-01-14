@@ -229,12 +229,7 @@ export default function App() {
       const ITEM_FONT_SIZE = 56;
       addText(`${comboName}`, ITEM_FONT_SIZE, ALIGN_LEFT, true);
       selectedMeats.forEach((meat, idx) => {
-        addText(
-          `  ${idx + 1}. ${meat.name}`,
-          ITEM_FONT_SIZE,
-          ALIGN_LEFT,
-          false,
-        );
+        addText(`${idx + 1}. ${meat.name}`, ITEM_FONT_SIZE, ALIGN_LEFT, false);
       });
       // 5) 走紙（不需要底部致謝）
       addText("\n\n", 20, ALIGN_LEFT);
